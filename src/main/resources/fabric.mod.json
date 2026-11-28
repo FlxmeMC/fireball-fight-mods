@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "fireballfightutils",
+  "version": "${version}",
+  "name": "Fireball Fight Utils",
+  "description": "Minemen Club Fireball Fight utilities for Ornithe & OneClient: Blockhit Sound, End Stone Glass, SpawnProt Timer, and Match Timer.",
+  "authors": [
+    "Flxme"
+  ],
+  "contact": {
+    "homepage": "https://modrinth.com/mod/fireball-fight-utils",
+    "sources": "https://github.com/FlxmeMC/fireball-fight-mods/tree/ornithe",
+    "issues": "https://github.com/FlxmeMC/fireball-fight-mods/issues"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client-init": [
+      "net.weavemc.mods.fireballfightutils.FireballFightUtilsOrnithe"
+    ]
+  },
+  "mixins": [
+    "fireballfightutils.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.8.9",
+    "osl-core": "*"
+  },
+  "icon": "assets/fireballfightutils/icon.png"
+}
