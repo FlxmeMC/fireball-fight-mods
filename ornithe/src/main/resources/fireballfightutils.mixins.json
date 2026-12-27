@@ -1,0 +1,24 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "net.weavemc.mods.fireballfightutils.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "client": [
+    "ArgentumChunkBuildContextMixin",
+    "ArgentumChunkRenderContextMixin",
+    "ArgentumFastBlockRendererMixin",
+    "BlockMixin",
+    "BlockRenderDispatcherMixin",
+    "ClientPlayNetworkHandlerMixin",
+    "ClientWorldMixin",
+    "ConnectionMixin",
+    "GameGuiMixin",
+    "LocalClientPlayerEntityMixin",
+    "RenderChunkMixin",
+    "RenderChunkRegionMixin",
+    "WorldRegionAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

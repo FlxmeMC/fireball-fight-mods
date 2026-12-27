@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "fireballfightutils",
+  "version": "${version}",
+  "name": "Fireball Fight Utils",
+  "description": "Utility mods for Fireball Fight on Minemen Club.",
+  "authors": [
+    "Flxme"
+  ],
+  "contact": {
+    "homepage": "https://modrinth.com/mod/fireball-fight-utils",
+    "sources": "https://github.com/FlxmeMC/fireball-fight-mods/tree/ornithe"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client-init": [
+      "net.weavemc.mods.fireballfightutils.FireballFightUtilsOrnithe"
+    ]
+  },
+  "mixins": [
+    "fireballfightutils.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.8.9",
+    "osl-core": "*"
+  },
+  "icon": "assets/fireballfightutils/icon.png"
+}
