@@ -168,21 +168,17 @@ public final class FireballFightOneConfig extends Config {
     public void initSync() {
         pushToCoreConfig();
 
-        addCallback("enabled", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setModEnabled(enabled);
-        }));
-        addCallback("blockhitSound", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setBlockhitSoundEnabled(blockhitSound);
-        }));
-        addCallback("blockhitSoundPreset", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
+        bind("enabled", () -> FireballFightConfig.setModEnabled(enabled));
+        bind("blockhitSound", () -> FireballFightConfig.setBlockhitSoundEnabled(blockhitSound));
+        bind("blockhitSoundPreset", () -> {
             if (blockhitSoundPreset >= 0 && blockhitSoundPreset < BlockhitSounds.PRESET_SOUND_IDS.length) {
                 String presetId = BlockhitSounds.PRESET_SOUND_IDS[blockhitSoundPreset];
                 blockhitCustomSoundId = presetId;
                 FireballFightConfig.setBlockhitSoundId(presetId);
                 save();
             }
-        }));
-        addCallback("blockhitCustomSoundId", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
+        });
+        bind("blockhitCustomSoundId", () -> {
             SoundDefinition resolved = BlockhitSounds.resolveUserToken(blockhitCustomSoundId);
             if (resolved != null) {
                 FireballFightConfig.setBlockhitSound(resolved);
@@ -192,33 +188,22 @@ public final class FireballFightOneConfig extends Config {
                     save();
                 }
             }
-        }));
-        addCallback("blockhitVolume", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setBlockhitVolume(blockhitVolume);
-        }));
-        addCallback("blockhitPitch", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setBlockhitPitch(blockhitPitch);
-        }));
-        addCallback("endstoneGlass", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setEndstoneEnabled(endstoneGlass);
-        }));
-        addCallback("endstoneRadius", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setEndstoneMode(EndstoneMode.fromDropdownIndex(endstoneRadius));
-        }));
-        addCallback("spawnProt", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setSpawnProtEnabled(spawnProt);
-        }));
-        addCallback("respawnSeconds", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setRespawnTicks(Math.max(1, Math.round(respawnSeconds * 20.0F)));
-        }));
-        addCallback("spawnProtSeconds", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setSpawnProtTicks(Math.max(1, Math.round(spawnProtSeconds * 20.0F)));
-        }));
-        addCallback("timer", () -> FireballFightConfig.runWithoutSyncNotification(() -> {
-            FireballFightConfig.setTimerEnabled(timer);
-        }));
+        });
+        bind("blockhitVolume", () -> FireballFightConfig.setBlockhitVolume(blockhitVolume));
+        bind("blockhitPitch", () -> FireballFightConfig.setBlockhitPitch(blockhitPitch));
+        bind("endstoneGlass", () -> FireballFightConfig.setEndstoneEnabled(endstoneGlass));
+        bind("endstoneRadius", () -> FireballFightConfig.setEndstoneMode(EndstoneMode.fromDropdownIndex(endstoneRadius)));
+        bind("spawnProt", () -> FireballFightConfig.setSpawnProtEnabled(spawnProt));
+        bind("respawnSeconds", () -> FireballFightConfig.setRespawnTicks(Math.max(1, Math.round(respawnSeconds * 20.0F))));
+        bind("spawnProtSeconds", () -> FireballFightConfig.setSpawnProtTicks(Math.max(1, Math.round(spawnProtSeconds * 20.0F))));
+        bind("timer", () -> FireballFightConfig.setTimerEnabled(timer));
 
         FireballFightConfig.addSyncListener(this::pullFromCoreConfig);
+    }
+
+    /** Copies a menu change into the core config without echoing it back to the menu. */
+    private void bind(String option, Runnable apply) {
+        addCallback(option, () -> FireballFightConfig.runWithoutSyncNotification(apply));
     }
 
     private void pushToCoreConfig() {

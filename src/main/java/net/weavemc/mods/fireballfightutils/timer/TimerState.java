@@ -6,10 +6,10 @@ public final class TimerState {
     private static final long POST_MATCH_CLEAR_DELAY_MS = 10_000L;
 
     private final LongSupplier clock;
-    private boolean running;
-    private boolean visible;
+    private volatile boolean running;
+    private volatile boolean visible;
     private boolean autoManaged;
-    private boolean waitingForPostMatchTeleport;
+    private volatile boolean waitingForPostMatchTeleport;
     private long startTimeMillis;
     private long stoppedElapsedMillis;
     private long clearAtMillis;
@@ -65,13 +65,18 @@ public final class TimerState {
         clearAtMillis = 0L;
     }
 
-    public synchronized void onPostMatchTeleport() {
-        if (!autoManaged || !waitingForPostMatchTeleport) {
+    public void onPostMatchTeleport() {
+        if (!waitingForPostMatchTeleport) {
             return;
         }
+        synchronized (this) {
+            if (!autoManaged || !waitingForPostMatchTeleport) {
+                return;
+            }
 
-        waitingForPostMatchTeleport = false;
-        clearAtMillis = clock.getAsLong() + POST_MATCH_CLEAR_DELAY_MS;
+            waitingForPostMatchTeleport = false;
+            clearAtMillis = clock.getAsLong() + POST_MATCH_CLEAR_DELAY_MS;
+        }
     }
 
     public synchronized void tick() {
@@ -90,11 +95,11 @@ public final class TimerState {
         clearAtMillis = 0L;
     }
 
-    public synchronized boolean isRunning() {
+    public boolean isRunning() {
         return running;
     }
 
-    public synchronized boolean isVisible() {
+    public boolean isVisible() {
         return visible;
     }
 

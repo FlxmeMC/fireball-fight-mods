@@ -16,49 +16,63 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class BlockMixin {
     @Inject(method = "getRenderLayer", at = @At("HEAD"), cancellable = true)
     private void fireballfightutils$getRenderLayer(CallbackInfoReturnable<BlockLayer> cir) {
-        if (EndstoneBootstrapGate.clientReady && EndstoneFeature.isCurrentCompilePosGlassEndstone((Block) (Object) this)) {
+        if (EndstoneBootstrapGate.active
+                && (Object) this == EndstoneBootstrapGate.endStoneBlock
+                && EndstoneFeature.isCurrentCompilePosGlassEndstone()) {
             cir.setReturnValue(EndstoneFeature.getEffectiveRenderLayer());
         }
     }
 
     @Inject(method = "isSolidRender", at = @At("HEAD"), cancellable = true)
     private void fireballfightutils$isSolidRender(CallbackInfoReturnable<Boolean> cir) {
-        if (EndstoneBootstrapGate.clientReady && EndstoneFeature.isCurrentCompilePosGlassEndstone((Block) (Object) this)) {
+        if (EndstoneBootstrapGate.active
+                && (Object) this == EndstoneBootstrapGate.endStoneBlock
+                && EndstoneFeature.isCurrentCompilePosGlassEndstone()) {
             cir.setReturnValue(Boolean.FALSE);
         }
     }
 
     @Inject(method = "isCube", at = @At("HEAD"), cancellable = true)
     private void fireballfightutils$isCube(CallbackInfoReturnable<Boolean> cir) {
-        if (EndstoneBootstrapGate.clientReady && EndstoneFeature.isCurrentCompilePosGlassEndstone((Block) (Object) this)) {
+        if (EndstoneBootstrapGate.active
+                && (Object) this == EndstoneBootstrapGate.endStoneBlock
+                && EndstoneFeature.isCurrentCompilePosGlassEndstone()) {
             cir.setReturnValue(Boolean.FALSE);
         }
     }
 
     @Inject(method = "isOpaque", at = @At("HEAD"), cancellable = true)
     private void fireballfightutils$isOpaque(CallbackInfoReturnable<Boolean> cir) {
-        if (EndstoneBootstrapGate.clientReady && EndstoneFeature.isCurrentCompilePosGlassEndstone((Block) (Object) this)) {
+        if (EndstoneBootstrapGate.active
+                && (Object) this == EndstoneBootstrapGate.endStoneBlock
+                && EndstoneFeature.isCurrentCompilePosGlassEndstone()) {
             cir.setReturnValue(Boolean.FALSE);
         }
     }
 
     @Inject(method = "isTranslucent", at = @At("HEAD"), cancellable = true)
     private void fireballfightutils$isTranslucent(CallbackInfoReturnable<Boolean> cir) {
-        if (EndstoneBootstrapGate.clientReady && EndstoneFeature.isCurrentCompilePosGlassEndstone((Block) (Object) this)) {
+        if (EndstoneBootstrapGate.active
+                && (Object) this == EndstoneBootstrapGate.endStoneBlock
+                && EndstoneFeature.isCurrentCompilePosGlassEndstone()) {
             cir.setReturnValue(Boolean.TRUE);
         }
     }
 
     @Inject(method = "getOpacity", at = @At("HEAD"), cancellable = true)
     private void fireballfightutils$getOpacity(CallbackInfoReturnable<Integer> cir) {
-        if (EndstoneBootstrapGate.clientReady && EndstoneFeature.isCurrentCompilePosGlassEndstone((Block) (Object) this)) {
+        if (EndstoneBootstrapGate.active
+                && (Object) this == EndstoneBootstrapGate.endStoneBlock
+                && EndstoneFeature.isCurrentCompilePosGlassEndstone()) {
             cir.setReturnValue(Integer.valueOf(0));
         }
     }
 
     @Inject(method = "getAmbientOcclusionLight", at = @At("HEAD"), cancellable = true)
     private void fireballfightutils$getAmbientOcclusionLight(CallbackInfoReturnable<Float> cir) {
-        if (EndstoneBootstrapGate.clientReady && EndstoneFeature.isCurrentCompilePosGlassEndstone((Block) (Object) this)) {
+        if (EndstoneBootstrapGate.active
+                && (Object) this == EndstoneBootstrapGate.endStoneBlock
+                && EndstoneFeature.isCurrentCompilePosGlassEndstone()) {
             cir.setReturnValue(Float.valueOf(1.0F));
         }
     }
@@ -70,12 +84,12 @@ public abstract class BlockMixin {
             Direction side,
             CallbackInfoReturnable<Boolean> cir
     ) {
-        if (!EndstoneBootstrapGate.clientReady) {
+        if (!EndstoneBootstrapGate.active) {
             return;
         }
-        Boolean decision = EndstoneFeature.shouldSideBeRendered((Block) (Object) this, world, pos, side);
-        if (decision != null) {
-            cir.setReturnValue(decision);
+        int decision = EndstoneFeature.shouldSideBeRenderedCode((Block) (Object) this, world, pos, side);
+        if (decision != 0) {
+            cir.setReturnValue(decision > 0 ? Boolean.TRUE : Boolean.FALSE);
         }
     }
 }

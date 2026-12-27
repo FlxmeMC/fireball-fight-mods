@@ -14,7 +14,6 @@ import net.minecraft.entity.living.effect.StatusEffect;
 import net.minecraft.entity.living.effect.StatusEffectInstance;
 import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.entity.projectile.ArrowEntity;
-import net.minecraft.entity.projectile.FireballEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.entity.projectile.ThrownEntity;
 import net.minecraft.item.ArmorItem;
@@ -33,10 +32,8 @@ import net.minecraft.scoreboard.team.AbstractTeam;
 import net.minecraft.scoreboard.team.Team;
 import org.lwjgl.input.Mouse;
 
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -48,9 +45,26 @@ public final class CombatSampler {
     private static final int RECENT_ATTACK_EVENT_TICKS = 6;
     private static final int PENDING_DAMAGE_WINDOW_TICKS = 3;
 
+    private static final float[] DEFAULT_MELEE_DAMAGES = new float[]{
+            1.0F, 4.0F, 5.0F, 5.25F, 6.0F, 6.25F, 7.0F, 7.25F,
+            7.5F, 8.0F, 8.25F, 8.5F, 9.0F, 9.5F, 10.5F, 11.75F, 12.0F
+    };
+    private static final float[] DEFAULT_PROJECTILE_DAMAGES = new float[]{
+            2.0F, 4.0F, 5.0F, 6.0F, 7.0F, 8.0F, 9.0F, 10.0F, 11.0F, 12.0F, 14.0F, 16.0F
+    };
+    private static final float[] DEFAULT_EXPLOSION_DAMAGES = new float[]{
+            2.0F, 3.0F, 4.0F, 5.0F, 6.0F, 7.0F, 8.0F, 10.0F, 12.0F, 15.0F, 18.0F, 21.0F
+    };
+
     private final BlockhitDetector detector;
     private final Runnable soundPlayer;
-    private final Map<Integer, Integer> recentEnemySwings = new HashMap<Integer, Integer>();
+    private int[] swingEntityIds = new int[16];
+    private int[] swingTicks = new int[16];
+    private int swingCount;
+    private float[] candidateDamageBuffer = new float[64];
+    private int candidateDamageCount;
+    private boolean threatConfirmedAttack;
+    private boolean threatPlausibleAttack;
 
     private ClientWorld trackedWorld;
     private int tickCounter;
@@ -85,8 +99,33 @@ public final class CombatSampler {
         pendingPacketHealthDrop = 0.0F;
         pendingPacketDamageTick = -1000;
         lastPosY = 0.0D;
-        recentEnemySwings.clear();
+        swingCount = 0;
+        candidateDamageCount = 0;
+        threatConfirmedAttack = false;
+        threatPlausibleAttack = false;
         detector.reset();
+    }
+
+    public static boolean isRelevantPacket(Packet<?> packet) {
+        if (packet == null) {
+            return false;
+        }
+        if (packet instanceof PlayerHealthS2CPacket
+                || packet instanceof EntityDataS2CPacket
+                || packet instanceof ExplosionS2CPacket) {
+            return true;
+        }
+        if (packet instanceof EntityAnimationS2CPacket) {
+            return ((EntityAnimationS2CPacket) packet).getAction() == 0;
+        }
+        if (packet instanceof AddEntityS2CPacket) {
+            int type = ((AddEntityS2CPacket) packet).getType();
+            return type == 60 || type == 61 || type == 62 || type == 63 || type == 64 || type == 66;
+        }
+        if (packet instanceof EntityEventS2CPacket) {
+            return ((EntityEventS2CPacket) packet).getEvent() == 2;
+        }
+        return false;
     }
 
     public void onPacketReceive(Packet<?> packet) {
@@ -102,8 +141,14 @@ public final class CombatSampler {
             float newEffective = Math.max(0.0F, healthPacket.getHealth()) + Math.max(0.0F, player.getAbsorption());
             float currentEffective = Math.max(lastEffectiveHealth, getEffectiveHealth(player));
             if (initializedHealth && newEffective + 0.001F < currentEffective) {
-                recordPendingHealthDrop(currentEffective - newEffective, player);
-                tryImmediateTriggerFromPacket(player, currentEffective - newEffective);
+                float drop = currentEffective - newEffective;
+                boolean holdingSword = isHoldingSword(player);
+                boolean blockingNow = holdingSword && isCurrentlyBlockingWithSword(mc, player);
+                if (blockingNow) {
+                    lastSwordBlockTick = tickCounter;
+                }
+                recordPendingHealthDrop(drop);
+                evaluateDamageSample(mc.world, player, drop, holdingSword, blockingNow);
             }
             return;
         }
@@ -119,29 +164,40 @@ public final class CombatSampler {
                 return;
             }
 
-            Float packetHealth = null;
-            Float packetAbsorption = null;
-            for (SyncedData.Entry obj : objects) {
+            boolean hasHealth = false;
+            float packetHealth = 0.0F;
+            boolean hasAbsorption = false;
+            float packetAbsorption = 0.0F;
+            for (int i = 0, size = objects.size(); i < size; i++) {
+                SyncedData.Entry obj = objects.get(i);
                 if (obj == null) {
                     continue;
                 }
                 int id = obj.getId();
                 Object value = obj.getValue();
                 if (id == 6 && value instanceof Float) {
-                    packetHealth = (Float) value;
+                    hasHealth = true;
+                    packetHealth = ((Float) value).floatValue();
                 } else if (id == 17 && value instanceof Float) {
-                    packetAbsorption = (Float) value;
+                    hasAbsorption = true;
+                    packetAbsorption = ((Float) value).floatValue();
                 }
             }
 
-            if (packetHealth != null || packetAbsorption != null) {
-                float newHealth = packetHealth != null ? packetHealth.floatValue() : player.getHealth();
-                float newAbsorption = packetAbsorption != null ? packetAbsorption.floatValue() : player.getAbsorption();
+            if (hasHealth || hasAbsorption) {
+                float newHealth = hasHealth ? packetHealth : player.getHealth();
+                float newAbsorption = hasAbsorption ? packetAbsorption : player.getAbsorption();
                 float newEffective = Math.max(0.0F, newHealth) + Math.max(0.0F, newAbsorption);
                 float currentEffective = Math.max(lastEffectiveHealth, getEffectiveHealth(player));
                 if (initializedHealth && newEffective + 0.001F < currentEffective) {
-                    recordPendingHealthDrop(currentEffective - newEffective, player);
-                    tryImmediateTriggerFromPacket(player, currentEffective - newEffective);
+                    float drop = currentEffective - newEffective;
+                    boolean holdingSword = isHoldingSword(player);
+                    boolean blockingNow = holdingSword && isCurrentlyBlockingWithSword(mc, player);
+                    if (blockingNow) {
+                        lastSwordBlockTick = tickCounter;
+                    }
+                    recordPendingHealthDrop(drop);
+                    evaluateDamageSample(mc.world, player, drop, holdingSword, blockingNow);
                 }
             }
             return;
@@ -153,7 +209,7 @@ public final class CombatSampler {
                 Entity swinging = mc.world.getEntity(animationPacket.getId());
                 if (swinging instanceof LivingEntity && !isTeammate(player, (LivingEntity) swinging)) {
                     if (player.squaredDistanceTo(swinging) <= MELEE_SEARCH_RANGE_SQ) {
-                        recentEnemySwings.put(Integer.valueOf(animationPacket.getId()), Integer.valueOf(tickCounter));
+                        recordSwing(animationPacket.getId(), tickCounter);
                     }
                 }
             }
@@ -180,8 +236,12 @@ public final class CombatSampler {
                 Entity target = statusPacket.getEntity(mc.world);
                 if (target != null && target.getNetworkId() == player.getNetworkId()) {
                     lastEntityDamageStatusTick = tickCounter;
-                    updateBlockingState(mc, player);
-                    tryImmediateTriggerFromPacket(player, pendingPacketHealthDrop);
+                    boolean holdingSword = isHoldingSword(player);
+                    boolean blockingNow = holdingSword && isCurrentlyBlockingWithSword(mc, player);
+                    if (blockingNow) {
+                        lastSwordBlockTick = tickCounter;
+                    }
+                    evaluateDamageSample(mc.world, player, Math.max(0.0F, pendingPacketHealthDrop), holdingSword, blockingNow);
                 }
             }
             return;
@@ -220,8 +280,15 @@ public final class CombatSampler {
 
         tickCounter++;
         pruneRecentSwings();
-        scanWorldProjectiles(world, player);
-        updateBlockingState(mc, player);
+        boolean holdingSword = isHoldingSword(player);
+        boolean blockingNow = holdingSword && isCurrentlyBlockingWithSword(mc, player);
+        if (blockingNow) {
+            lastSwordBlockTick = tickCounter;
+        }
+        int ticksSinceBlock = lastSwordBlockTick < 0 ? Integer.MAX_VALUE : Math.max(0, tickCounter - lastSwordBlockTick);
+        if (BlockhitDetector.hasSwordBlockContext(holdingSword, blockingNow, ticksSinceBlock)) {
+            scanWorldProjectiles(world, player);
+        }
 
         float currentEffectiveHealth = getEffectiveHealth(player);
         int hurtTime = player.damagedTimer;
@@ -248,7 +315,7 @@ public final class CombatSampler {
         boolean tookDamage = hurtFrameStarted || healthDrop > 0.001F;
 
         if (tookDamage) {
-            evaluateDamageSample(world, player, healthDrop);
+            evaluateDamageSample(world, player, healthDrop, holdingSword, blockingNow);
             pendingPacketHealthDrop = 0.0F;
             pendingPacketDamageTick = -1000;
         }
@@ -259,31 +326,30 @@ public final class CombatSampler {
         lastPosY = player.y;
     }
 
-    private void recordPendingHealthDrop(float drop, LocalClientPlayerEntity player) {
+    private void recordPendingHealthDrop(float drop) {
         if (drop <= 0.0F) {
             return;
         }
         pendingPacketHealthDrop = Math.max(pendingPacketHealthDrop, drop);
         pendingPacketDamageTick = tickCounter;
-        updateBlockingState(Minecraft.getInstance(), player);
     }
 
-    private void tryImmediateTriggerFromPacket(LocalClientPlayerEntity player, float observedDrop) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.world == null || player == null) {
+    private void evaluateDamageSample(
+            ClientWorld world,
+            LocalClientPlayerEntity player,
+            float healthDrop,
+            boolean holdingSword,
+            boolean blockingNow
+    ) {
+        boolean alive = player.isAlive() && player.getHealth() > 0.0F;
+        int ticksSinceBlock = lastSwordBlockTick < 0 ? Integer.MAX_VALUE : Math.max(0, tickCounter - lastSwordBlockTick);
+        if (!alive
+                || detector.isOnCooldown(tickCounter)
+                || !BlockhitDetector.hasSwordBlockContext(holdingSword, blockingNow, ticksSinceBlock)) {
             return;
         }
 
-        updateBlockingState(mc, player);
-        evaluateDamageSample(mc.world, player, Math.max(0.0F, observedDrop));
-    }
-
-    private void evaluateDamageSample(ClientWorld world, LocalClientPlayerEntity player, float healthDrop) {
-        boolean holdingSword = isHoldingSword(player);
-        boolean blockingNow = isCurrentlyBlockingWithSword(Minecraft.getInstance(), player);
-        int ticksSinceBlock = lastSwordBlockTick < 0 ? Integer.MAX_VALUE : Math.max(0, tickCounter - lastSwordBlockTick);
-
-        ThreatContext threats = analyzeThreats(world, player);
+        analyzeThreats(world, player);
         int armorValue = player.getArmorProtection();
         int resistanceAmp = getResistanceAmplifier(player);
         int totalGenericEpf = getTotalArmorMaxEpf(player, DamageSource.GENERIC);
@@ -294,21 +360,22 @@ public final class CombatSampler {
                 resistanceAmp,
                 DamageMath.epfMin(totalGenericEpf),
                 DamageMath.epfMax(totalGenericEpf),
-                threats.plausibleIncomingDamages
+                candidateDamageBuffer,
+                candidateDamageCount
         );
 
-        boolean nonCombatLikely = isNonCombatDamageLikely(player, threats);
+        boolean nonCombatLikely = isNonCombatDamageLikely(player, threatConfirmedAttack, threatPlausibleAttack);
 
         BlockhitDetector.Sample sample = new BlockhitDetector.Sample(
                 tickCounter,
-                player.isAlive() && player.getHealth() > 0.0F,
+                true,
                 true,
                 healthDrop,
                 holdingSword,
                 blockingNow,
                 ticksSinceBlock,
-                threats.confirmedAttack,
-                threats.plausibleAttack,
+                threatConfirmedAttack,
+                threatPlausibleAttack,
                 nonCombatLikely,
                 mathMatch
         );
@@ -318,14 +385,8 @@ public final class CombatSampler {
         }
     }
 
-    private void updateBlockingState(Minecraft mc, LocalClientPlayerEntity player) {
-        if (isCurrentlyBlockingWithSword(mc, player)) {
-            lastSwordBlockTick = tickCounter;
-        }
-    }
-
     private boolean isCurrentlyBlockingWithSword(Minecraft mc, LocalClientPlayerEntity player) {
-        if (player == null || !isHoldingSword(player)) {
+        if (player == null) {
             return false;
         }
 
@@ -358,25 +419,59 @@ public final class CombatSampler {
         return Math.max(0.0F, player.getHealth()) + Math.max(0.0F, player.getAbsorption());
     }
 
+    private void recordSwing(int entityId, int tick) {
+        for (int i = 0; i < swingCount; i++) {
+            if (swingEntityIds[i] == entityId) {
+                swingTicks[i] = tick;
+                return;
+            }
+        }
+        if (swingCount == swingEntityIds.length) {
+            int newCapacity = swingEntityIds.length * 2;
+            swingEntityIds = Arrays.copyOf(swingEntityIds, newCapacity);
+            swingTicks = Arrays.copyOf(swingTicks, newCapacity);
+        }
+        swingEntityIds[swingCount] = entityId;
+        swingTicks[swingCount] = tick;
+        swingCount++;
+    }
+
+    private boolean hasRecentSwing(int entityId) {
+        for (int i = 0; i < swingCount; i++) {
+            if (swingEntityIds[i] == entityId) {
+                return tickCounter - swingTicks[i] <= RECENT_SWING_WINDOW_TICKS;
+            }
+        }
+        return false;
+    }
+
     private void pruneRecentSwings() {
-        Iterator<Map.Entry<Integer, Integer>> iterator = recentEnemySwings.entrySet().iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<Integer, Integer> entry = iterator.next();
-            if (tickCounter - entry.getValue().intValue() > RECENT_SWING_WINDOW_TICKS) {
-                iterator.remove();
+        int i = 0;
+        while (i < swingCount) {
+            if (tickCounter - swingTicks[i] > RECENT_SWING_WINDOW_TICKS) {
+                swingCount--;
+                swingEntityIds[i] = swingEntityIds[swingCount];
+                swingTicks[i] = swingTicks[swingCount];
+            } else {
+                i++;
             }
         }
     }
 
     private void scanWorldProjectiles(ClientWorld world, LocalClientPlayerEntity player) {
-        for (Entity entity : world.entities) {
+        if (lastProjectileThreatTick == tickCounter) {
+            return;
+        }
+        List<Entity> entities = world.entities;
+        for (int i = 0, size = entities.size(); i < size; i++) {
+            Entity entity = entities.get(i);
             if (entity == null || entity == player) {
                 continue;
             }
 
-            if (entity instanceof ArrowEntity
-                    || entity instanceof FireballEntity
-                    || entity instanceof ProjectileEntity
+            // FireballEntity extends ProjectileEntity.
+            if (entity instanceof ProjectileEntity
+                    || entity instanceof ArrowEntity
                     || entity instanceof ThrownEntity) {
                 if (player.squaredDistanceTo(entity) <= PROJECTILE_SEARCH_RANGE_SQ) {
                     lastProjectileThreatTick = tickCounter;
@@ -386,24 +481,26 @@ public final class CombatSampler {
         }
     }
 
-    private ThreatContext analyzeThreats(ClientWorld world, LocalClientPlayerEntity player) {
-        List<Float> candidateRawDamages = new ArrayList<Float>();
+    private void analyzeThreats(ClientWorld world, LocalClientPlayerEntity player) {
+        candidateDamageCount = 0;
         boolean confirmedAttack = false;
         boolean plausibleAttack = false;
 
         if (tickCounter - lastProjectileThreatTick <= RECENT_ATTACK_EVENT_TICKS) {
             confirmedAttack = true;
             plausibleAttack = true;
-            addDefaultProjectileDamages(candidateRawDamages);
+            addCandidateDamages(DEFAULT_PROJECTILE_DAMAGES);
         }
 
         if (tickCounter - lastExplosionThreatTick <= RECENT_ATTACK_EVENT_TICKS) {
             confirmedAttack = true;
             plausibleAttack = true;
-            addDefaultExplosionDamages(candidateRawDamages);
+            addCandidateDamages(DEFAULT_EXPLOSION_DAMAGES);
         }
 
-        for (Entity entity : world.entities) {
+        List<Entity> entities = world.entities;
+        for (int i = 0, size = entities.size(); i < size; i++) {
+            Entity entity = entities.get(i);
             if (!(entity instanceof LivingEntity) || entity == player) {
                 continue;
             }
@@ -416,36 +513,31 @@ public final class CombatSampler {
             double distSq = player.squaredDistanceTo(living);
             if (distSq <= MELEE_SEARCH_RANGE_SQ) {
                 plausibleAttack = true;
-                Integer swingTick = recentEnemySwings.get(Integer.valueOf(living.getNetworkId()));
                 if (living.armSwinging
                         || living.attackAnimationProgress > 0.0F
-                        || (swingTick != null && tickCounter - swingTick.intValue() <= RECENT_SWING_WINDOW_TICKS)) {
+                        || hasRecentSwing(living.getNetworkId())) {
                     confirmedAttack = true;
                 }
 
-                collectAttackerRawDamages(living, candidateRawDamages);
+                collectAttackerRawDamages(living);
             } else if (distSq <= PROJECTILE_SEARCH_RANGE_SQ && living instanceof PlayerEntity) {
                 ItemStack held = living.getDisplayItemInHand();
                 if (held != null && held.getItem() instanceof BowItem) {
                     plausibleAttack = true;
-                    addDefaultProjectileDamages(candidateRawDamages);
+                    addCandidateDamages(DEFAULT_PROJECTILE_DAMAGES);
                 }
             }
         }
 
-        if (candidateRawDamages.isEmpty()) {
-            addDefaultMeleeDamages(candidateRawDamages);
+        if (candidateDamageCount == 0) {
+            addCandidateDamages(DEFAULT_MELEE_DAMAGES);
         }
 
-        float[] damageArray = new float[candidateRawDamages.size()];
-        for (int i = 0; i < candidateRawDamages.size(); i++) {
-            damageArray[i] = candidateRawDamages.get(i).floatValue();
-        }
-
-        return new ThreatContext(confirmedAttack, plausibleAttack, damageArray);
+        threatConfirmedAttack = confirmedAttack;
+        threatPlausibleAttack = plausibleAttack;
     }
 
-    private static void collectAttackerRawDamages(LivingEntity attacker, List<Float> out) {
+    private void collectAttackerRawDamages(LivingEntity attacker) {
         ItemStack held = attacker.getDisplayItemInHand();
         float baseDamage = estimateHeldItemBaseDamage(held);
         float sharpnessBonus = held != null
@@ -455,13 +547,28 @@ public final class CombatSampler {
         float normalHit = baseDamage + sharpnessBonus;
         float critHit = (baseDamage * 1.5F) + sharpnessBonus;
 
-        out.add(Float.valueOf(normalHit));
-        out.add(Float.valueOf(critHit));
-
         float strength1Base = (baseDamage * 2.3F) + sharpnessBonus;
         float strength1Crit = (baseDamage * 2.3F * 1.5F) + sharpnessBonus;
-        out.add(Float.valueOf(strength1Base));
-        out.add(Float.valueOf(strength1Crit));
+
+        ensureCandidateCapacity(4);
+        candidateDamageBuffer[candidateDamageCount++] = normalHit;
+        candidateDamageBuffer[candidateDamageCount++] = critHit;
+        candidateDamageBuffer[candidateDamageCount++] = strength1Base;
+        candidateDamageBuffer[candidateDamageCount++] = strength1Crit;
+    }
+
+    private void addCandidateDamages(float[] damages) {
+        ensureCandidateCapacity(damages.length);
+        System.arraycopy(damages, 0, candidateDamageBuffer, candidateDamageCount, damages.length);
+        candidateDamageCount += damages.length;
+    }
+
+    private void ensureCandidateCapacity(int extra) {
+        int needed = candidateDamageCount + extra;
+        if (needed > candidateDamageBuffer.length) {
+            int newCapacity = Math.max(candidateDamageBuffer.length * 2, needed);
+            candidateDamageBuffer = Arrays.copyOf(candidateDamageBuffer, newCapacity);
+        }
     }
 
     private static float estimateHeldItemBaseDamage(ItemStack stack) {
@@ -494,36 +601,12 @@ public final class CombatSampler {
         return 1.0F;
     }
 
-    private static void addDefaultMeleeDamages(List<Float> out) {
-        float[] common = new float[]{
-                1.0F, 4.0F, 5.0F, 5.25F, 6.0F, 6.25F, 7.0F, 7.25F,
-                7.5F, 8.0F, 8.25F, 8.5F, 9.0F, 9.5F, 10.5F, 11.75F, 12.0F
-        };
-        for (float dmg : common) {
-            out.add(Float.valueOf(dmg));
-        }
-    }
-
-    private static void addDefaultProjectileDamages(List<Float> out) {
-        float[] common = new float[]{
-                2.0F, 4.0F, 5.0F, 6.0F, 7.0F, 8.0F, 9.0F, 10.0F, 11.0F, 12.0F, 14.0F, 16.0F
-        };
-        for (float dmg : common) {
-            out.add(Float.valueOf(dmg));
-        }
-    }
-
-    private static void addDefaultExplosionDamages(List<Float> out) {
-        float[] common = new float[]{
-                2.0F, 3.0F, 4.0F, 5.0F, 6.0F, 7.0F, 8.0F, 10.0F, 12.0F, 15.0F, 18.0F, 21.0F
-        };
-        for (float dmg : common) {
-            out.add(Float.valueOf(dmg));
-        }
-    }
-
-    private boolean isNonCombatDamageLikely(LocalClientPlayerEntity player, ThreatContext threats) {
-        if (threats.confirmedAttack || threats.plausibleAttack) {
+    private boolean isNonCombatDamageLikely(
+            LocalClientPlayerEntity player,
+            boolean confirmedAttack,
+            boolean plausibleAttack
+    ) {
+        if (confirmedAttack || plausibleAttack) {
             return false;
         }
 
@@ -607,17 +690,5 @@ public final class CombatSampler {
         }
 
         return false;
-    }
-
-    private static final class ThreatContext {
-        final boolean confirmedAttack;
-        final boolean plausibleAttack;
-        final float[] plausibleIncomingDamages;
-
-        ThreatContext(boolean confirmedAttack, boolean plausibleAttack, float[] plausibleIncomingDamages) {
-            this.confirmedAttack = confirmedAttack;
-            this.plausibleAttack = plausibleAttack;
-            this.plausibleIncomingDamages = plausibleIncomingDamages;
-        }
     }
 }

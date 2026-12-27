@@ -1,7 +1,7 @@
 package net.weavemc.mods.fireballfightutils.blockhitsound;
 
 public final class BlockhitDetector {
-    private static final int MAX_BLOCK_RECENT_TICKS = 6;
+    static final int MAX_BLOCK_RECENT_TICKS = 6;
     private static final int COOLDOWN_TICKS = 3;
 
     public static final class Sample {
@@ -50,12 +50,23 @@ public final class BlockhitDetector {
         lastTriggerTick = -1000;
     }
 
+    boolean isOnCooldown(int tick) {
+        return tick - lastTriggerTick < COOLDOWN_TICKS;
+    }
+
+    static boolean hasSwordBlockContext(boolean holdingSword, boolean blockingNow, int ticksSinceLastSwordBlock) {
+        return blockingNow
+                || (holdingSword
+                && ticksSinceLastSwordBlock >= 0
+                && ticksSinceLastSwordBlock <= MAX_BLOCK_RECENT_TICKS);
+    }
+
     public boolean shouldPlaySound(Sample sample) {
         if (sample == null || !sample.alive || !sample.tookDamage) {
             return false;
         }
 
-        if (sample.tick - lastTriggerTick < COOLDOWN_TICKS) {
+        if (isOnCooldown(sample.tick)) {
             return false;
         }
 
@@ -67,12 +78,7 @@ public final class BlockhitDetector {
             return false;
         }
 
-        boolean swordBlockContext = sample.blockingNow
-                || (sample.holdingSword
-                && sample.ticksSinceLastSwordBlock >= 0
-                && sample.ticksSinceLastSwordBlock <= MAX_BLOCK_RECENT_TICKS);
-
-        if (!swordBlockContext) {
+        if (!hasSwordBlockContext(sample.holdingSword, sample.blockingNow, sample.ticksSinceLastSwordBlock)) {
             return false;
         }
 

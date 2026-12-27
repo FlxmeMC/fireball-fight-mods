@@ -11,8 +11,6 @@ public final class MatchLifecycleParser {
         CLEAR
     }
 
-    private static final Pattern FORMATTING_CODE_PATTERN = Pattern.compile("(?i)\\u00a7[0-9A-FK-OR]");
-    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
     private static final Pattern END_SUMMARY_PATTERN = Pattern.compile("(?i)^(?:winner|winners|loser|losers):\\s+.+$");
     private static final Pattern END_BANNER_PATTERN = Pattern.compile("(?i)^(?:victory|defeat|game over|match over|draw|tie)!?$");
     private static final Pattern END_SENTENCE_PATTERN = Pattern.compile("(?i)^.+\\s+won the (?:game|match|duel)!?$");
@@ -50,9 +48,75 @@ public final class MatchLifecycleParser {
         if (rawMessage == null) {
             return "";
         }
+        int len = rawMessage.length();
+        if (len == 0) {
+            return "";
+        }
 
-        String withoutFormatting = FORMATTING_CODE_PATTERN.matcher(rawMessage).replaceAll("");
-        return WHITESPACE_PATTERN.matcher(withoutFormatting).replaceAll(" ").trim();
+        if (isAlreadyNormalized(rawMessage, len)) {
+            return rawMessage;
+        }
+
+        // Single pass: strip section color codes, collapse ASCII whitespace runs to a single space, and trim.
+        StringBuilder out = new StringBuilder(len);
+        boolean inWhitespace = false;
+        boolean hasOutput = false;
+        for (int i = 0; i < len; i++) {
+            char c = rawMessage.charAt(i);
+            if (c == '\u00A7' && i + 1 < len && isFormatCode(rawMessage.charAt(i + 1))) {
+                i++;
+                continue;
+            }
+            if (isRegexWhitespace(c)) {
+                inWhitespace = true;
+                continue;
+            }
+            if (inWhitespace && hasOutput) {
+                out.append(' ');
+            }
+            inWhitespace = false;
+            hasOutput = true;
+            out.append(c);
+        }
+        return hasOutput ? out.toString() : "";
+    }
+
+    private static boolean isAlreadyNormalized(String s, int len) {
+        if (isRegexWhitespace(s.charAt(0)) || isRegexWhitespace(s.charAt(len - 1))) {
+            return false;
+        }
+        boolean prevSpace = false;
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c == '\u00A7' && i + 1 < len && isFormatCode(s.charAt(i + 1))) {
+                return false;
+            }
+            if (c == ' ') {
+                if (prevSpace) {
+                    return false;
+                }
+                prevSpace = true;
+            } else if (isRegexWhitespace(c)) {
+                return false;
+            } else {
+                prevSpace = false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isFormatCode(char c) {
+        return (c >= '0' && c <= '9')
+                || (c >= 'a' && c <= 'f')
+                || (c >= 'A' && c <= 'F')
+                || (c >= 'k' && c <= 'o')
+                || (c >= 'K' && c <= 'O')
+                || c == 'r'
+                || c == 'R';
+    }
+
+    private static boolean isRegexWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r';
     }
 
     private static boolean looksLikePlayerChat(String normalized, String lower) {

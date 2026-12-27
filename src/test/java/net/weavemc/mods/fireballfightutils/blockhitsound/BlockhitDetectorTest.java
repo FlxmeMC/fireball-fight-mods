@@ -47,4 +47,36 @@ public class BlockhitDetectorTest {
         assertEquals("note.pling", BlockhitSounds.resolveUserToken("pling").soundId());
         assertNotNull(BlockhitSounds.resolveUserToken("random.orb"));
     }
+
+    @Test
+    public void bufferedDamageMathMatchesArrayOverloadAndIgnoresTrailingEntries() {
+        float[] exact = new float[]{5.0F, 6.0F, 7.0F};
+        float[] padded = new float[]{5.0F, 6.0F, 7.0F, 9.0F, 12.0F};
+        float blockedDiamondHit = DamageMath.estimateFinalDamage(6.0F, true, 12, -1, 0);
+
+        assertEquals(
+                DamageMath.looksLikeBlockedHit(blockedDiamondHit, 12, -1, 0, 0, exact),
+                DamageMath.looksLikeBlockedHit(blockedDiamondHit, 12, -1, 0, 0, padded, 3)
+        );
+        // A hit matching only trailing garbage beyond count must not match.
+        float trailingHit = DamageMath.estimateFinalDamage(12.0F, true, 0, -1, 0);
+        assertFalse(DamageMath.looksLikeBlockedHit(trailingHit, 0, -1, 0, 0, padded, 3));
+        assertTrue(DamageMath.looksLikeBlockedHit(trailingHit, 0, -1, 0, 0, padded, 5));
+    }
+
+    @Test
+    public void swordBlockContextAndCooldownMatchDetector() {
+        assertFalse(BlockhitDetector.hasSwordBlockContext(false, false, 0));
+        assertFalse(BlockhitDetector.hasSwordBlockContext(true, false, 7));
+        assertTrue(BlockhitDetector.hasSwordBlockContext(true, false, 6));
+        assertTrue(BlockhitDetector.hasSwordBlockContext(false, true, Integer.MAX_VALUE));
+
+        BlockhitDetector detector = new BlockhitDetector();
+        assertFalse(detector.isOnCooldown(10));
+        assertTrue(detector.shouldPlaySound(new BlockhitDetector.Sample(
+                10, true, true, 1.5F, true, true, 0, true, true, false, true
+        )));
+        assertTrue(detector.isOnCooldown(12));
+        assertFalse(detector.isOnCooldown(13));
+    }
 }

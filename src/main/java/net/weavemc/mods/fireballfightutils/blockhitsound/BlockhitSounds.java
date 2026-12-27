@@ -93,13 +93,6 @@ public final class BlockhitSounds {
         return SOUNDS;
     }
 
-    public static SoundDefinition findByKey(String key) {
-        if (key == null) {
-            return null;
-        }
-        return BY_KEY.get(key.trim().toLowerCase(Locale.ROOT));
-    }
-
     public static SoundDefinition findById(String soundId) {
         if (soundId == null) {
             return null;

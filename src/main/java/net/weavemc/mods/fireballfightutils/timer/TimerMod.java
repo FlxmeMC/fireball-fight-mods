@@ -1,8 +1,6 @@
 package net.weavemc.mods.fireballfightutils.timer;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.packet.Packet;
-import net.minecraft.network.packet.s2c.play.PlayerMoveS2CPacket;
 import net.ornithemc.osl.lifecycle.api.client.MinecraftClientEvents;
 import net.weavemc.mods.fireballfightutils.FireballFightConfig;
 import net.weavemc.mods.fireballfightutils.servercontext.ServerContext;
@@ -68,20 +66,10 @@ public final class TimerMod {
         }
     }
 
-    public static void onPacketReceive(Packet<?> packet) {
+    public static void onPostMatchTeleport() {
         if (!ServerContext.isAllowed() || !FireballFightConfig.isTimerEnabled()) {
             return;
         }
-        if (packet instanceof PlayerMoveS2CPacket) {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null) {
-                mc.executeTask(new Runnable() {
-                    @Override
-                    public void run() {
-                        STATE.onPostMatchTeleport();
-                    }
-                });
-            }
-        }
+        STATE.onPostMatchTeleport();
     }
 }

@@ -1,5 +1,6 @@
 package net.weavemc.mods.fireballfightutils.mixin;
 
+import net.weavemc.mods.fireballfightutils.endstone.EndstoneBootstrapGate;
 import net.weavemc.mods.fireballfightutils.endstone.EndstoneFeature;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -12,6 +13,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ArgentumFastBlockRendererMixin {
     @Inject(method = "render", at = @At("RETURN"), remap = false, require = 0)
     private void fireballfightutils$onAfterFastBlockRender(CallbackInfo ci) {
-        EndstoneFeature.restoreArgentumOriginBlock();
+        if (EndstoneBootstrapGate.active) {
+            EndstoneFeature.restoreArgentumOriginBlock();
+        }
     }
 }

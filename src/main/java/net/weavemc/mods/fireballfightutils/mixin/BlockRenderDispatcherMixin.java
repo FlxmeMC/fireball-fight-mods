@@ -1,9 +1,9 @@
 package net.weavemc.mods.fireballfightutils.mixin;
 
-import net.minecraft.block.Blocks;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.render.block.BlockRenderDispatcher;
 import net.minecraft.client.render.model.block.BakedModel;
+import net.minecraft.client.render.vertex.BufferBuilder;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.WorldView;
 import net.weavemc.mods.fireballfightutils.endstone.EndstoneBootstrapGate;
@@ -26,11 +26,28 @@ public abstract class BlockRenderDispatcherMixin {
             BlockPos pos,
             CallbackInfoReturnable<BakedModel> cir
     ) {
-        if (!EndstoneBootstrapGate.clientReady || state == null) {
+        if (!EndstoneBootstrapGate.active || state == null) {
             return;
         }
-        if (state.getBlock() == Blocks.END_STONE && EndstoneFeature.shouldTreatAsGlass(world, pos)) {
+        if (state.getBlock() == EndstoneBootstrapGate.endStoneBlock && EndstoneFeature.shouldTreatAsGlass(world, pos)) {
             cir.setReturnValue(EndstoneFeature.getReplacementModel(cir.getReturnValue()));
         }
+    }
+
+    @Inject(
+            method = "render(Lnet/minecraft/block/state/BlockState;Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/world/WorldView;Lnet/minecraft/client/render/vertex/BufferBuilder;)Z",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/util/crash/CrashReport;of(Ljava/lang/Throwable;Ljava/lang/String;)Lnet/minecraft/util/crash/CrashReport;"
+            )
+    )
+    private void fireballfightutils$onRenderCrash(
+            BlockState state,
+            BlockPos pos,
+            WorldView world,
+            BufferBuilder buffer,
+            CallbackInfoReturnable<Boolean> cir
+    ) {
+        EndstoneFeature.clearCompileContextIfNeeded();
     }
 }

@@ -3,6 +3,7 @@ package net.weavemc.mods.fireballfightutils.spawnprot;
 import net.weavemc.mods.fireballfightutils.FireballFightConfig;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
@@ -10,7 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 public final class SpawnProtState {
     public static final long SELF_DEATH_MATCH_MS = 1500L;
@@ -48,10 +48,19 @@ public final class SpawnProtState {
         }
     }
 
-    private static final Pattern COLOR_CODE_PATTERN = Pattern.compile("(?i)\\u00A7[0-9A-FK-OR]");
+    private static final String[] COUNTDOWN_CACHE = buildCountdownCache(200);
+    private static final Comparator<TrackedPlayer> DEATH_TIME_DESC = new Comparator<TrackedPlayer>() {
+        @Override
+        public int compare(TrackedPlayer first, TrackedPlayer second) {
+            return Long.compare(second.deathTimeMs, first.deathTimeMs);
+        }
+    };
 
     private static final Map<String, TrackedPlayer> TRACKED_PLAYERS =
             new LinkedHashMap<String, TrackedPlayer>();
+    private static List<TrackedPlayer> cachedSortedPlayers = Collections.emptyList();
+    private static long cachedSortedVersion = -1L;
+    private static long stateVersion;
     private static boolean selfRespawning;
     private static long selfRespawnEndMs;
     private static boolean selfSpawnProtActive;
@@ -59,6 +68,15 @@ public final class SpawnProtState {
     private static long selfSpawnProtEndMs;
     private static long lastSelfDeathMs;
     private static int worldGeneration;
+
+    static final class PanelCache {
+        long stateVersion = -1L;
+        boolean hasSelf;
+        long selfTenths = -1L;
+        long[] playerTenths = new long[8];
+        int playerCount;
+        final List<String[]> panels = new ArrayList<String[]>();
+    }
 
     private SpawnProtState() {
     }
@@ -95,6 +113,7 @@ public final class SpawnProtState {
         long respawnMs = getRespawnMs();
         TRACKED_PLAYERS.put(playerName.toLowerCase(Locale.ROOT), new TrackedPlayer(
                 playerName, teammate, Phase.RESPAWNING, now, now + respawnMs, now, unseen));
+        stateVersion++;
     }
 
     private static boolean isNearSelfDeath(long timeMs) {
@@ -103,13 +122,18 @@ public final class SpawnProtState {
 
     private static void recordSelfDeath(long deathTimeMs) {
         lastSelfDeathMs = deathTimeMs;
+        boolean removed = false;
         Iterator<TrackedPlayer> iterator = TRACKED_PLAYERS.values().iterator();
         while (iterator.hasNext()) {
             TrackedPlayer player = iterator.next();
             if (player.unseen && player.phase == Phase.RESPAWNING
                     && isNearSelfDeath(player.deathTimeMs)) {
                 iterator.remove();
+                removed = true;
             }
+        }
+        if (removed) {
+            stateVersion++;
         }
     }
 
@@ -125,7 +149,10 @@ public final class SpawnProtState {
         recordSelfDeath(now);
         selfRespawning = true;
         selfRespawnEndMs = now + getRespawnMs();
-        selfSpawnProtActive = false;
+        if (selfSpawnProtActive) {
+            selfSpawnProtActive = false;
+            stateVersion++;
+        }
         selfSpawnProtStartMs = 0L;
         selfSpawnProtEndMs = 0L;
     }
@@ -140,7 +167,10 @@ public final class SpawnProtState {
         }
         selfRespawning = false;
         selfRespawnEndMs = 0L;
-        selfSpawnProtActive = false;
+        if (selfSpawnProtActive) {
+            selfSpawnProtActive = false;
+            stateVersion++;
+        }
         selfSpawnProtStartMs = 0L;
         selfSpawnProtEndMs = 0L;
     }
@@ -155,6 +185,7 @@ public final class SpawnProtState {
         selfSpawnProtActive = true;
         selfSpawnProtStartMs = protectionStartMs;
         selfSpawnProtEndMs = protectionStartMs + getSpawnProtMs();
+        stateVersion++;
     }
 
     public static synchronized void endProtectionAfterHit(String playerName, String localPlayerName) {
@@ -169,16 +200,23 @@ public final class SpawnProtState {
         if (playerName == null || playerName.isEmpty()) {
             return;
         }
+        boolean changed = false;
         if (localPlayerName != null && localPlayerName.equalsIgnoreCase(playerName)
                 && selfSpawnProtActive && hitReceivedAtMs >= selfSpawnProtStartMs) {
             selfSpawnProtActive = false;
             selfSpawnProtStartMs = 0L;
             selfSpawnProtEndMs = 0L;
+            changed = true;
         }
-        TrackedPlayer tracked = TRACKED_PLAYERS.get(playerName.toLowerCase(Locale.ROOT));
+        String key = playerName.toLowerCase(Locale.ROOT);
+        TrackedPlayer tracked = TRACKED_PLAYERS.get(key);
         if (tracked != null && tracked.phase == Phase.SPAWN_PROT
                 && hitReceivedAtMs >= tracked.phaseStartMs) {
-            TRACKED_PLAYERS.remove(playerName.toLowerCase(Locale.ROOT));
+            TRACKED_PLAYERS.remove(key);
+            changed = true;
+        }
+        if (changed) {
+            stateVersion++;
         }
     }
 
@@ -202,27 +240,40 @@ public final class SpawnProtState {
     }
 
     public static synchronized void tickAt(long now) {
-        long spawnProtMs = getSpawnProtMs();
-        Iterator<Map.Entry<String, TrackedPlayer>> iterator = TRACKED_PLAYERS.entrySet().iterator();
-        while (iterator.hasNext()) {
-            TrackedPlayer player = iterator.next().getValue();
-            if (player.phase == Phase.RESPAWNING && now >= player.phaseEndMs) {
-                player.phase = Phase.SPAWN_PROT;
-                player.phaseStartMs = player.phaseEndMs;
-                player.phaseEndMs = player.phaseStartMs + spawnProtMs;
-            }
-            if (player.phase == Phase.SPAWN_PROT && now >= player.phaseEndMs) {
-                iterator.remove();
+        if (TRACKED_PLAYERS.isEmpty() && !selfRespawning && !selfSpawnProtActive) {
+            return;
+        }
+        boolean changed = false;
+        if (!TRACKED_PLAYERS.isEmpty()) {
+            long spawnProtMs = getSpawnProtMs();
+            Iterator<Map.Entry<String, TrackedPlayer>> iterator = TRACKED_PLAYERS.entrySet().iterator();
+            while (iterator.hasNext()) {
+                TrackedPlayer player = iterator.next().getValue();
+                if (player.phase == Phase.RESPAWNING && now >= player.phaseEndMs) {
+                    player.phase = Phase.SPAWN_PROT;
+                    player.phaseStartMs = player.phaseEndMs;
+                    player.phaseEndMs = player.phaseStartMs + spawnProtMs;
+                    changed = true;
+                }
+                if (player.phase == Phase.SPAWN_PROT && now >= player.phaseEndMs) {
+                    iterator.remove();
+                    changed = true;
+                }
             }
         }
 
         if (selfRespawning && now >= selfRespawnEndMs) {
             onSelfRespawnComplete(selfRespawnEndMs);
+            changed = true;
         }
         if (selfSpawnProtActive && now >= selfSpawnProtEndMs) {
             selfSpawnProtActive = false;
             selfSpawnProtStartMs = 0L;
             selfSpawnProtEndMs = 0L;
+            changed = true;
+        }
+        if (changed) {
+            stateVersion++;
         }
     }
 
@@ -236,15 +287,80 @@ public final class SpawnProtState {
                 : 0.0;
     }
 
+    private static List<TrackedPlayer> ensureSortedPlayersLocked() {
+        if (TRACKED_PLAYERS.isEmpty()) {
+            cachedSortedPlayers = Collections.emptyList();
+            cachedSortedVersion = stateVersion;
+            return cachedSortedPlayers;
+        }
+        if (cachedSortedVersion != stateVersion) {
+            List<TrackedPlayer> active = new ArrayList<TrackedPlayer>(TRACKED_PLAYERS.values());
+            Collections.sort(active, DEATH_TIME_DESC);
+            cachedSortedPlayers = Collections.unmodifiableList(active);
+            cachedSortedVersion = stateVersion;
+        }
+        return cachedSortedPlayers;
+    }
+
     public static synchronized List<TrackedPlayer> getActiveTrackedPlayers() {
-        List<TrackedPlayer> active = new ArrayList<TrackedPlayer>(TRACKED_PLAYERS.values());
-        Collections.sort(active, new Comparator<TrackedPlayer>() {
-            @Override
-            public int compare(TrackedPlayer first, TrackedPlayer second) {
-                return Long.compare(second.deathTimeMs, first.deathTimeMs);
+        return ensureSortedPlayersLocked();
+    }
+
+    static synchronized boolean refreshPanelCache(PanelCache cache, long now) {
+        tickAt(now);
+        boolean hasSelf = selfSpawnProtActive;
+        long selfTenths = hasSelf ? tenthsRemaining(selfSpawnProtEndMs, now) : -1L;
+        List<TrackedPlayer> sorted = ensureSortedPlayersLocked();
+        int count = sorted.size();
+
+        boolean unchanged = cache.stateVersion == stateVersion
+                && cache.hasSelf == hasSelf
+                && cache.selfTenths == selfTenths
+                && cache.playerCount == count;
+        if (unchanged) {
+            for (int i = 0; i < count; i++) {
+                if (cache.playerTenths[i] != tenthsRemaining(sorted.get(i).phaseEndMs, now)) {
+                    unchanged = false;
+                    break;
+                }
             }
-        });
-        return active;
+        }
+        if (unchanged) {
+            return false;
+        }
+
+        if (cache.playerTenths.length < count) {
+            cache.playerTenths = Arrays.copyOf(cache.playerTenths, Math.max(cache.playerTenths.length * 2, count));
+        }
+        cache.panels.clear();
+        if (hasSelf) {
+            String countdown = formatCountdownTenths(selfTenths);
+            cache.panels.add(new String[]{
+                    "\u00A7aYour Spawn Protection", "\u00A7eExpires in: \u00A7d" + countdown
+            });
+        }
+        for (int i = 0; i < count; i++) {
+            TrackedPlayer player = sorted.get(i);
+            long tenths = tenthsRemaining(player.phaseEndMs, now);
+            cache.playerTenths[i] = tenths;
+            String countdown = formatCountdownTenths(tenths);
+            if (player.phase == Phase.RESPAWNING) {
+                String deathColor = player.teammate ? "\u00A7a" : "\u00A7c";
+                cache.panels.add(new String[]{
+                        deathColor + player.name + " DIED!", "\u00A7eRespawning in \u00A7d" + countdown
+                });
+            } else if (player.phase == Phase.SPAWN_PROT) {
+                cache.panels.add(new String[]{
+                        "\u00A7a" + player.name + " Spawn Protection", "\u00A7eExpires in: \u00A7d" + countdown
+                });
+            }
+        }
+
+        cache.stateVersion = stateVersion;
+        cache.hasSelf = hasSelf;
+        cache.selfTenths = selfTenths;
+        cache.playerCount = count;
+        return true;
     }
 
     public static double getSecondsRemaining(TrackedPlayer player) {
@@ -255,9 +371,14 @@ public final class SpawnProtState {
         return Math.max(0.0, (player.phaseEndMs - now) / 1000.0);
     }
 
-    public static boolean shouldRender() {
-        tick();
-        return hasSelfSpawnProt() || !TRACKED_PLAYERS.isEmpty();
+    public static long tenthsRemaining(long endMs, long now) {
+        long ms = endMs - now;
+        return ms <= 0L ? 0L : (ms + 50L) / 100L;
+    }
+
+    public static synchronized boolean shouldRender() {
+        tickAt(System.currentTimeMillis());
+        return selfSpawnProtActive || !TRACKED_PLAYERS.isEmpty();
     }
 
     public static boolean isActive() {
@@ -265,6 +386,10 @@ public final class SpawnProtState {
     }
 
     public static synchronized void clearAll() {
+        boolean hadState = !TRACKED_PLAYERS.isEmpty()
+                || selfRespawning
+                || selfSpawnProtActive
+                || lastSelfDeathMs != 0L;
         TRACKED_PLAYERS.clear();
         lastSelfDeathMs = 0L;
         selfRespawning = false;
@@ -272,10 +397,9 @@ public final class SpawnProtState {
         selfSpawnProtActive = false;
         selfSpawnProtStartMs = 0L;
         selfSpawnProtEndMs = 0L;
-    }
-
-    public static synchronized void cancelAll() {
-        clearAll();
+        if (hadState) {
+            stateVersion++;
+        }
     }
 
     public static synchronized void onWorldChange() {
@@ -300,10 +424,66 @@ public final class SpawnProtState {
     }
 
     public static String stripColorCodes(String text) {
-        return text == null ? "" : COLOR_CODE_PATTERN.matcher(text).replaceAll("");
+        if (text == null) {
+            return "";
+        }
+        int first = text.indexOf('\u00A7');
+        if (first < 0) {
+            return text;
+        }
+        int len = text.length();
+        StringBuilder out = new StringBuilder(len);
+        out.append(text, 0, first);
+        for (int i = first; i < len; i++) {
+            char c = text.charAt(i);
+            if (c == '\u00A7' && i + 1 < len && isFormatCode(text.charAt(i + 1))) {
+                i++;
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    static boolean isFormatCode(char c) {
+        return (c >= '0' && c <= '9')
+                || (c >= 'a' && c <= 'f')
+                || (c >= 'A' && c <= 'F')
+                || (c >= 'k' && c <= 'o')
+                || (c >= 'K' && c <= 'O')
+                || c == 'r'
+                || c == 'R';
     }
 
     public static String formatCountdown(double seconds) {
-        return String.format(Locale.ROOT, "%.1f", Double.valueOf(seconds));
+        if (Double.isNaN(seconds)
+                || Double.isInfinite(seconds)
+                || Double.doubleToRawLongBits(seconds) < 0L
+                || seconds > 1_000_000.0) {
+            return String.format(Locale.ROOT, "%.1f", Double.valueOf(seconds));
+        }
+        long tenths = Math.round(seconds * 10.0);
+        return formatCountdownTenths(tenths);
+    }
+
+    public static String formatCountdownTenths(long tenths) {
+        if (tenths >= 0L && tenths < COUNTDOWN_CACHE.length) {
+            return COUNTDOWN_CACHE[(int) tenths];
+        }
+        long whole = tenths / 10L;
+        long frac = tenths % 10L;
+        return new StringBuilder(8)
+                .append(whole)
+                .append('.')
+                .append((char) ('0' + frac))
+                .toString();
+    }
+
+    private static String[] buildCountdownCache(int maxTenths) {
+        String[] cache = new String[maxTenths + 1];
+        for (int i = 0; i <= maxTenths; i++) {
+            cache[i] = (i / 10) + "." + (i % 10);
+        }
+        return cache;
     }
 }

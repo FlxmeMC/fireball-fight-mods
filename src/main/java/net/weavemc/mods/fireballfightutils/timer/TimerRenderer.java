@@ -13,14 +13,49 @@ public final class TimerRenderer {
     private static final int STOPPED_COLOR = 0xFFAA00;
 
     private final TimerState state;
+    private long lastElapsedMillis = -1L;
+    private String lastFormattedText = PREVIEW_TEXT;
+
+    private static int lastWindowWidth = -1;
+    private static int lastWindowHeight = -1;
+    private static int lastGuiScale = -1;
+    private static boolean lastUnicode;
+    private static double cachedScaledWidth;
 
     public TimerRenderer(TimerState state) {
         this.state = state;
     }
 
+    public static double getScaledWidth(Minecraft mc) {
+        int width = mc.width;
+        int height = mc.height;
+        int guiScale = mc.options != null ? mc.options.guiScale : 0;
+        boolean unicode = mc.isUnicode();
+        if (lastWindowWidth != width
+                || lastWindowHeight != height
+                || lastGuiScale != guiScale
+                || lastUnicode != unicode) {
+            cachedScaledWidth = new Window(mc).getScaledWidth();
+            lastWindowWidth = width;
+            lastWindowHeight = height;
+            lastGuiScale = guiScale;
+            lastUnicode = unicode;
+        }
+        return cachedScaledWidth;
+    }
+
+    private String formatCached(long elapsedMillis) {
+        long clamped = elapsedMillis > 0L ? elapsedMillis : 0L;
+        if (clamped != lastElapsedMillis) {
+            lastElapsedMillis = clamped;
+            lastFormattedText = TimerText.formatElapsed(clamped);
+        }
+        return lastFormattedText;
+    }
+
     public String getDisplayText(boolean preview) {
         if (state.isVisible()) {
-            return TimerText.formatElapsed(state.getElapsedMillis());
+            return formatCached(state.getElapsedMillis());
         }
         return preview ? PREVIEW_TEXT : null;
     }
@@ -76,16 +111,15 @@ public final class TimerRenderer {
         if (mc == null || mc.player == null || mc.world == null || mc.textRenderer == null) {
             return;
         }
-        String text = TimerText.formatElapsed(state.getElapsedMillis());
+        String text = formatCached(state.getElapsedMillis());
         int color = state.isRunning() ? RUNNING_COLOR : STOPPED_COLOR;
         float scale = FireballFightConfig.getTimerScale();
         float x = FireballFightConfig.getTimerX();
         float y = FireballFightConfig.getTimerY();
 
         if (FireballFightConfig.isTimerCentered()) {
-            Window window = new Window(mc);
             float textWidth = mc.textRenderer.getWidth(text) * scale;
-            x = ((float) window.getScaledWidth() - textWidth) / 2.0F;
+            x = ((float) getScaledWidth(mc) - textWidth) / 2.0F;
         }
 
         GlStateManager.pushMatrix();

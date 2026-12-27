@@ -17,6 +17,7 @@ public final class BlockhitSoundMod {
 
     public static void init() {
         MinecraftClientEvents.TICK_END.register(BlockhitSoundMod::onTickEnd);
+        MinecraftClientEvents.STOP.register(mc -> FireballFightConfig.flush());
     }
 
     private static void onTickEnd(Minecraft mc) {
@@ -28,7 +29,9 @@ public final class BlockhitSoundMod {
     }
 
     public static void onPacketReceive(Packet<?> packet) {
-        if (!ServerContext.isAllowed() || !FireballFightConfig.isBlockhitSoundEnabled() || packet == null) {
+        if (!ServerContext.isAllowed()
+                || !FireballFightConfig.isBlockhitSoundEnabled()
+                || !CombatSampler.isRelevantPacket(packet)) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -38,12 +41,9 @@ public final class BlockhitSoundMod {
         if (mc.isOnSameThread()) {
             SAMPLER.onPacketReceive(packet);
         } else {
-            mc.executeTask(new Runnable() {
-                @Override
-                public void run() {
-                    if (ServerContext.isAllowed() && FireballFightConfig.isBlockhitSoundEnabled()) {
-                        SAMPLER.onPacketReceive(packet);
-                    }
+            mc.executeTask(() -> {
+                if (ServerContext.isAllowed() && FireballFightConfig.isBlockhitSoundEnabled()) {
+                    SAMPLER.onPacketReceive(packet);
                 }
             });
         }

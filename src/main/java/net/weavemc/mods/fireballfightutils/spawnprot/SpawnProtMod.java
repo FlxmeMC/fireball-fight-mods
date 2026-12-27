@@ -24,6 +24,18 @@ import java.util.List;
 public final class SpawnProtMod {
     private static final DeathChatHandler DEATH_CHAT_HANDLER = new DeathChatHandler();
     private static final TitlePacketHandler TITLE_PACKET_HANDLER = new TitlePacketHandler();
+    private static final DeathChatHandler.PlayerLookup PLAYER_LOOKUP = new DeathChatHandler.PlayerLookup() {
+        @Override
+        public String colorFor(String name) {
+            return playerTeamColor(name);
+        }
+
+        @Override
+        public boolean isOtherPlayerInWorld(String name) {
+            return otherPlayerInWorld(name);
+        }
+    };
+
     private static ClientWorld lastWorld;
 
     private SpawnProtMod() {
@@ -60,31 +72,25 @@ public final class SpawnProtMod {
         if (formattedText == null) {
             return;
         }
-        final String playerName = localPlayerName();
-        final String teamColor = localTeamColor();
         final long receivedAtMs = System.currentTimeMillis();
-        runOnClientThread(new Runnable() {
-            @Override
-            public void run() {
-                DEATH_CHAT_HANDLER.onChatMessage(
-                        formattedText,
-                        playerName,
-                        localDisguiseNames(),
-                        teamColor,
-                        receivedAtMs,
-                        new DeathChatHandler.PlayerLookup() {
-                            @Override
-                            public String colorFor(String name) {
-                                return playerTeamColor(name);
-                            }
-
-                            @Override
-                            public boolean isOtherPlayerInWorld(String name) {
-                                return otherPlayerInWorld(name);
-                            }
-                        }
-                );
+        runOnClientThread(() -> {
+            if (SpawnProtState.isMatchEndMessage(formattedText)) {
+                SpawnProtState.clearAll();
+                return;
             }
+            if (!DeathChatHandler.mightBeDeathMessage(formattedText)) {
+                return;
+            }
+            final String playerName = localPlayerName();
+            final String teamColor = localTeamColor();
+            DEATH_CHAT_HANDLER.onChatMessage(
+                    formattedText,
+                    playerName,
+                    localDisguiseNames(),
+                    teamColor,
+                    receivedAtMs,
+                    PLAYER_LOOKUP
+            );
         });
     }
 
@@ -94,13 +100,12 @@ public final class SpawnProtMod {
         }
         if (packet instanceof TitlesS2CPacket) {
             final TitlesS2CPacket title = (TitlesS2CPacket) packet;
+            TitlesS2CPacket.Type type = title.getType();
+            if (type != TitlesS2CPacket.Type.TITLE && type != TitlesS2CPacket.Type.SUBTITLE) {
+                return;
+            }
             final long receivedAtMs = System.currentTimeMillis();
-            runOnClientThread(new Runnable() {
-                @Override
-                public void run() {
-                    TITLE_PACKET_HANDLER.onPacketReceive(title, receivedAtMs);
-                }
-            });
+            runOnClientThread(() -> TITLE_PACKET_HANDLER.onPacketReceive(title, receivedAtMs));
             return;
         }
         if (packet instanceof EntityEventS2CPacket) {
@@ -110,22 +115,19 @@ public final class SpawnProtMod {
             }
             final int generation = SpawnProtState.getWorldGeneration();
             final long receivedAtMs = System.currentTimeMillis();
-            runOnClientThread(new Runnable() {
-                @Override
-                public void run() {
-                    Minecraft mc = Minecraft.getInstance();
-                    if (mc == null || mc.world == null) {
-                        return;
-                    }
-                    Entity entity = statusPacket.getEntity(mc.world);
-                    if (entity instanceof PlayerEntity) {
-                        SpawnProtState.endProtectionAfterHitIfGeneration(
-                                generation,
-                                entity.getName(),
-                                localPlayerName(),
-                                receivedAtMs
-                        );
-                    }
+            runOnClientThread(() -> {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc == null || mc.world == null) {
+                    return;
+                }
+                Entity entity = statusPacket.getEntity(mc.world);
+                if (entity instanceof PlayerEntity) {
+                    SpawnProtState.endProtectionAfterHitIfGeneration(
+                            generation,
+                            entity.getName(),
+                            localPlayerName(),
+                            receivedAtMs
+                    );
                 }
             });
         }

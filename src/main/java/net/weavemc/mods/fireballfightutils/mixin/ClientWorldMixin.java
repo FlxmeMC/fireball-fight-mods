@@ -5,8 +5,10 @@ import net.minecraft.block.Blocks;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.BlockPos;
+import net.weavemc.mods.fireballfightutils.FireballFightConfig;
 import net.weavemc.mods.fireballfightutils.endstone.BedHelper;
-import net.weavemc.mods.fireballfightutils.endstone.EndstoneFeature;
+import net.weavemc.mods.fireballfightutils.endstone.EndstoneBootstrapGate;
+import net.weavemc.mods.fireballfightutils.endstone.EndstoneMode;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -24,8 +26,12 @@ public abstract class ClientWorldMixin {
             BlockState newState,
             CallbackInfoReturnable<Boolean> cir
     ) {
+        this.fireballfightutils$wasBedBeforeUpdate = false;
+        if (!EndstoneBootstrapGate.active || pos == null || !FireballFightConfig.getEndstoneMode().requiresBedCheck()) {
+            return;
+        }
         ClientWorld self = (ClientWorld) (Object) this;
-        BlockState oldState = pos != null ? self.getBlockState(pos) : null;
+        BlockState oldState = self.getBlockState(pos);
         Block oldBlock = oldState != null ? oldState.getBlock() : null;
         this.fireballfightutils$wasBedBeforeUpdate = oldBlock == Blocks.BED;
     }
@@ -36,18 +42,33 @@ public abstract class ClientWorldMixin {
             BlockState newState,
             CallbackInfoReturnable<Boolean> cir
     ) {
-        if (pos == null || !EndstoneFeature.isActive()) {
+        boolean wasBed = this.fireballfightutils$wasBedBeforeUpdate;
+        this.fireballfightutils$wasBedBeforeUpdate = false;
+        if (!EndstoneBootstrapGate.active || pos == null || !cir.getReturnValueZ()) {
+            return;
+        }
+
+        EndstoneMode mode = FireballFightConfig.getEndstoneMode();
+        if (!mode.requiresBedCheck()) {
             return;
         }
 
         Block newBlock = newState != null ? newState.getBlock() : null;
         boolean isBedNow = newBlock == Blocks.BED;
 
-        if (this.fireballfightutils$wasBedBeforeUpdate || isBedNow) {
+        if (wasBed != isBedNow) {
+            int range = BedHelper.getRenderUpdateRange(mode);
+            int x = pos.getX();
+            int y = pos.getY();
+            int z = pos.getZ();
             ClientWorld self = (ClientWorld) (Object) this;
             self.notifyRegionChanged(
-                    BedHelper.getRenderUpdateMin(pos),
-                    BedHelper.getRenderUpdateMax(pos)
+                    x - range,
+                    Math.max(0, y - range),
+                    z - range,
+                    x + range,
+                    Math.min(255, y + range),
+                    z + range
             );
         }
     }

@@ -11,19 +11,18 @@ public final class MinemenDestination {
 
     public static boolean isAllowedAddress(String rawAddress) {
         ServerAddress address = ServerAddress.parse(rawAddress);
-        return address != null && isAllowedHost(address.host());
+        return address != null && isAllowedNormalizedHost(address.host());
     }
 
     public static boolean isAllowedHost(String host) {
         ServerAddress address = ServerAddress.parse(host);
-        if (address == null) {
-            return false;
-        }
+        return address != null && isAllowedNormalizedHost(address.host());
+    }
 
-        String normalizedHost = address.host();
-        return MINEMEN_ROOT.equals(normalizedHost)
+    private static boolean isAllowedNormalizedHost(String normalizedHost) {
+        return normalizedHost != null && (MINEMEN_ROOT.equals(normalizedHost)
                 || normalizedHost.endsWith(MINEMEN_SUFFIX)
                 || MMC_PARTY_ROOT.equals(normalizedHost)
-                || normalizedHost.endsWith(MMC_PARTY_SUFFIX);
+                || normalizedHost.endsWith(MMC_PARTY_SUFFIX));
     }
 }

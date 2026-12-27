@@ -1,11 +1,20 @@
 package net.weavemc.mods.fireballfightutils.servercontext;
 
-import java.util.Objects;
+import java.util.function.Predicate;
 
 public final class ConnectionSession {
-    private String activeAddress;
-    private boolean allowed;
+    private final Predicate<String> addressEvaluator;
+    private volatile String activeAddress;
+    private volatile boolean allowed;
     private boolean connected;
+
+    public ConnectionSession() {
+        this(MinemenDestination::isAllowedAddress);
+    }
+
+    ConnectionSession(Predicate<String> addressEvaluator) {
+        this.addressEvaluator = addressEvaluator != null ? addressEvaluator : MinemenDestination::isAllowedAddress;
+    }
 
     public synchronized boolean update(
             String currentServerIp,
@@ -13,14 +22,21 @@ public final class ConnectionSession {
             boolean singleplayer,
             boolean terminalDisconnectScreen
     ) {
-        String normalizedAddress = normalize(currentServerIp);
         if (singleplayer || (terminalDisconnectScreen && !hasWorld)) {
             return resetInternal();
         }
 
+        if (currentServerIp != null && currentServerIp.equals(activeAddress)) {
+            boolean changed = connected != hasWorld;
+            connected = hasWorld;
+            return changed;
+        }
+
+        String normalizedAddress = normalize(currentServerIp);
         if (normalizedAddress != null) {
-            boolean nextAllowed = MinemenDestination.isAllowedAddress(normalizedAddress);
-            boolean changed = !Objects.equals(activeAddress, normalizedAddress)
+            boolean sameAddress = normalizedAddress.equals(activeAddress);
+            boolean nextAllowed = sameAddress ? allowed : addressEvaluator.test(normalizedAddress);
+            boolean changed = !sameAddress
                     || allowed != nextAllowed
                     || connected != hasWorld;
             activeAddress = normalizedAddress;
@@ -49,11 +65,11 @@ public final class ConnectionSession {
         resetInternal();
     }
 
-    public synchronized boolean isAllowed() {
+    public boolean isAllowed() {
         return allowed;
     }
 
-    public synchronized String activeAddress() {
+    public String activeAddress() {
         return activeAddress;
     }
 

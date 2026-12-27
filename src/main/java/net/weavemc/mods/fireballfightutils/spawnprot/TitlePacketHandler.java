@@ -14,10 +14,10 @@ public final class TitlePacketHandler {
         }
 
         String text = message.getFormattedString();
-        String typeName = packet.getType().name();
-        if ("TITLE".equals(typeName) && text.contains("YOU DIED!")) {
+        TitlesS2CPacket.Type type = packet.getType();
+        if (type == TitlesS2CPacket.Type.TITLE && text.contains("YOU DIED!")) {
             SpawnProtState.onSelfDeathCanRespawn(receivedAtMs);
-        } else if ("SUBTITLE".equals(typeName)) {
+        } else if (type == TitlesS2CPacket.Type.SUBTITLE) {
             handleTitleSubtitle(text, receivedAtMs);
         }
     }

@@ -5,7 +5,6 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.packet.Packet;
 import net.weavemc.mods.fireballfightutils.blockhitsound.BlockhitSoundMod;
 import net.weavemc.mods.fireballfightutils.spawnprot.SpawnProtMod;
-import net.weavemc.mods.fireballfightutils.timer.TimerMod;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -23,6 +22,5 @@ public abstract class ConnectionMixin {
         }
         BlockhitSoundMod.onPacketReceive(packet);
         SpawnProtMod.onPacketReceive(packet);
-        TimerMod.onPacketReceive(packet);
     }
 }

@@ -9,15 +9,36 @@ import net.weavemc.mods.fireballfightutils.endstone.EndstoneMode;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class FireballFightConfig {
+    private static final long DEFAULT_DEBOUNCE_MILLIS = 250L;
+    private static final long DEFAULT_MAX_DELAY_MILLIS = 1_000L;
+
     private static final List<Runnable> SYNC_LISTENERS = new CopyOnWriteArrayList<Runnable>();
+    // Lock order: IO_LOCK -> SAVE_LOCK. Setters only ever acquire SAVE_LOCK so they never block on disk I/O.
+    private static final Object IO_LOCK = new Object();
+    private static final Object SAVE_LOCK = new Object();
+    private static final AtomicLong WRITE_COUNT = new AtomicLong();
+
+    private static volatile long debounceMillis = DEFAULT_DEBOUNCE_MILLIS;
+    private static volatile long maxDelayMillis = DEFAULT_MAX_DELAY_MILLIS;
+    private static volatile Path configPathOverride;
+    private static volatile Path cachedFabricConfigPath;
+
+    private static boolean savePending;
+    private static long firstPendingNanos;
+    private static long nextWriteNanos;
+    private static Thread writerThread;
 
     private static volatile boolean modEnabled = true;
 
@@ -84,8 +105,12 @@ public final class FireballFightConfig {
     }
 
     public static void setModEnabled(boolean enabled) {
+        if (modEnabled == enabled) {
+            return;
+        }
         modEnabled = enabled;
         save();
+        notifySyncListeners();
         EndstoneFeature.onSettingsChanged();
     }
 
@@ -98,6 +123,9 @@ public final class FireballFightConfig {
     }
 
     public static void setBlockhitSoundEnabled(boolean enabled) {
+        if (blockhitSoundEnabled == enabled) {
+            return;
+        }
         blockhitSoundEnabled = enabled;
         save();
         notifySyncListeners();
@@ -114,7 +142,11 @@ public final class FireballFightConfig {
 
     public static void setBlockhitSound(SoundDefinition sound) {
         SoundDefinition target = sound != null ? sound : BlockhitSounds.DEFAULT_SOUND;
-        blockhitSoundId = target.soundId();
+        String targetId = target.soundId();
+        if (targetId.equals(blockhitSoundId)) {
+            return;
+        }
+        blockhitSoundId = targetId;
         save();
         notifySyncListeners();
     }
@@ -132,7 +164,11 @@ public final class FireballFightConfig {
     }
 
     public static void setBlockhitVolume(float volume) {
-        blockhitVolume = clamp(volume, 0.0F, 1.0F);
+        float clamped = clamp(volume, 0.0F, 1.0F);
+        if (Float.compare(blockhitVolume, clamped) == 0) {
+            return;
+        }
+        blockhitVolume = clamped;
         save();
         notifySyncListeners();
     }
@@ -142,7 +178,11 @@ public final class FireballFightConfig {
     }
 
     public static void setBlockhitPitch(float pitch) {
-        blockhitPitch = clamp(pitch, 0.5F, 2.0F);
+        float clamped = clamp(pitch, 0.5F, 2.0F);
+        if (Float.compare(blockhitPitch, clamped) == 0) {
+            return;
+        }
+        blockhitPitch = clamped;
         save();
         notifySyncListeners();
     }
@@ -156,13 +196,13 @@ public final class FireballFightConfig {
     }
 
     public static void setEndstoneEnabled(boolean enabled) {
-        boolean changed = endstoneEnabled != enabled;
+        if (endstoneEnabled == enabled) {
+            return;
+        }
         endstoneEnabled = enabled;
         save();
         notifySyncListeners();
-        if (changed) {
-            EndstoneFeature.onSettingsChanged();
-        }
+        EndstoneFeature.onSettingsChanged();
     }
 
     public static EndstoneMode getEndstoneMode() {
@@ -171,13 +211,13 @@ public final class FireballFightConfig {
 
     public static void setEndstoneMode(EndstoneMode mode) {
         EndstoneMode target = mode != null ? mode : EndstoneMode.RADIUS_5;
-        boolean changed = endstoneMode != target;
+        if (endstoneMode == target) {
+            return;
+        }
         endstoneMode = target;
         save();
         notifySyncListeners();
-        if (changed) {
-            EndstoneFeature.onSettingsChanged();
-        }
+        EndstoneFeature.onSettingsChanged();
     }
 
     public static boolean isSpawnProtEnabled() {
@@ -189,6 +229,9 @@ public final class FireballFightConfig {
     }
 
     public static void setSpawnProtEnabled(boolean enabled) {
+        if (spawnProtEnabled == enabled) {
+            return;
+        }
         spawnProtEnabled = enabled;
         save();
         notifySyncListeners();
@@ -199,6 +242,9 @@ public final class FireballFightConfig {
     }
 
     public static void setSpawnProtX(float x) {
+        if (Float.compare(spawnProtX, x) == 0) {
+            return;
+        }
         spawnProtX = x;
         save();
     }
@@ -208,6 +254,9 @@ public final class FireballFightConfig {
     }
 
     public static void setSpawnProtY(float y) {
+        if (Float.compare(spawnProtY, y) == 0) {
+            return;
+        }
         spawnProtY = y;
         save();
     }
@@ -217,7 +266,11 @@ public final class FireballFightConfig {
     }
 
     public static void setSpawnProtScale(float scale) {
-        spawnProtScale = clamp(scale, 0.25F, 4.0F);
+        float clamped = clamp(scale, 0.25F, 4.0F);
+        if (Float.compare(spawnProtScale, clamped) == 0) {
+            return;
+        }
+        spawnProtScale = clamped;
         save();
     }
 
@@ -226,7 +279,11 @@ public final class FireballFightConfig {
     }
 
     public static void setRespawnTicks(int ticks) {
-        respawnTicks = clampInt(ticks, 1, 200);
+        int clamped = clampInt(ticks, 1, 200);
+        if (respawnTicks == clamped) {
+            return;
+        }
+        respawnTicks = clamped;
         save();
         notifySyncListeners();
     }
@@ -236,7 +293,11 @@ public final class FireballFightConfig {
     }
 
     public static void setSpawnProtTicks(int ticks) {
-        spawnProtTicks = clampInt(ticks, 1, 200);
+        int clamped = clampInt(ticks, 1, 200);
+        if (spawnProtTicks == clamped) {
+            return;
+        }
+        spawnProtTicks = clamped;
         save();
         notifySyncListeners();
     }
@@ -250,6 +311,9 @@ public final class FireballFightConfig {
     }
 
     public static void setTimerEnabled(boolean enabled) {
+        if (timerEnabled == enabled) {
+            return;
+        }
         timerEnabled = enabled;
         save();
         notifySyncListeners();
@@ -260,6 +324,9 @@ public final class FireballFightConfig {
     }
 
     public static void setTimerX(float x) {
+        if (Float.compare(timerX, x) == 0) {
+            return;
+        }
         timerX = x;
         save();
     }
@@ -269,6 +336,9 @@ public final class FireballFightConfig {
     }
 
     public static void setTimerY(float y) {
+        if (Float.compare(timerY, y) == 0) {
+            return;
+        }
         timerY = y;
         save();
     }
@@ -278,7 +348,11 @@ public final class FireballFightConfig {
     }
 
     public static void setTimerScale(float scale) {
-        timerScale = clamp(scale, 0.25F, 4.0F);
+        float clamped = clamp(scale, 0.25F, 4.0F);
+        if (Float.compare(timerScale, clamped) == 0) {
+            return;
+        }
+        timerScale = clamped;
         save();
     }
 
@@ -287,6 +361,9 @@ public final class FireballFightConfig {
     }
 
     public static void setTimerCentered(boolean centered) {
+        if (timerCentered == centered) {
+            return;
+        }
         timerCentered = centered;
         save();
     }
@@ -337,10 +414,83 @@ public final class FireballFightConfig {
     }
 
     public static void save() {
-        Path configPath = getConfigPath();
-        if (configPath == null) {
+        if (getConfigPath() == null) {
             return;
         }
+        synchronized (SAVE_LOCK) {
+            long now = System.nanoTime();
+            long debounceNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, debounceMillis));
+            long maxDelayNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, maxDelayMillis));
+            if (!savePending) {
+                savePending = true;
+                firstPendingNanos = now;
+            }
+            long debouncedTarget = now + debounceNanos;
+            long maxTarget = firstPendingNanos + maxDelayNanos;
+            nextWriteNanos = (debouncedTarget - maxTarget <= 0L) ? debouncedTarget : maxTarget;
+            ensureWriterThreadLocked();
+            SAVE_LOCK.notifyAll();
+        }
+    }
+
+    public static void flush() {
+        synchronized (IO_LOCK) {
+            Path configPath;
+            Properties props;
+            synchronized (SAVE_LOCK) {
+                if (!savePending) {
+                    return;
+                }
+                savePending = false;
+                firstPendingNanos = 0L;
+                nextWriteNanos = 0L;
+                configPath = getConfigPath();
+                if (configPath == null) {
+                    return;
+                }
+                props = captureProperties();
+            }
+            writeSnapshot(configPath, props);
+        }
+    }
+
+    private static void ensureWriterThreadLocked() {
+        if (writerThread != null && writerThread.isAlive()) {
+            return;
+        }
+        Thread thread = new Thread(FireballFightConfig::runWriterLoop, "fireballfightutils-config-saver");
+        thread.setDaemon(true);
+        writerThread = thread;
+        thread.start();
+    }
+
+    private static void runWriterLoop() {
+        while (true) {
+            synchronized (SAVE_LOCK) {
+                while (!savePending) {
+                    try {
+                        SAVE_LOCK.wait();
+                    } catch (InterruptedException ignored) {
+                    }
+                }
+                while (savePending) {
+                    long remainingNanos = nextWriteNanos - System.nanoTime();
+                    if (remainingNanos <= 0L) {
+                        break;
+                    }
+                    long waitMillis = remainingNanos / 1_000_000L;
+                    int waitNanos = (int) (remainingNanos % 1_000_000L);
+                    try {
+                        SAVE_LOCK.wait(waitMillis, waitNanos);
+                    } catch (InterruptedException ignored) {
+                    }
+                }
+            }
+            flush();
+        }
+    }
+
+    private static Properties captureProperties() {
         Properties props = new Properties();
         props.setProperty("mod.enabled", Boolean.toString(modEnabled));
         props.setProperty("blockhitSound.enabled", Boolean.toString(blockhitSoundEnabled));
@@ -360,28 +510,99 @@ public final class FireballFightConfig {
         props.setProperty("timer.y", Float.toString(timerY));
         props.setProperty("timer.scale", Float.toString(timerScale));
         props.setProperty("timer.centered", Boolean.toString(timerCentered));
+        return props;
+    }
 
+    private static void writeSnapshot(Path configPath, Properties props) {
+        Path parent = configPath.getParent();
+        if (parent == null) {
+            parent = configPath.toAbsolutePath().getParent();
+        }
+        String fileName = configPath.getFileName() != null
+                ? configPath.getFileName().toString()
+                : "fireballfightutils.properties";
+        Path tmp = parent != null ? parent.resolve(fileName + ".tmp") : null;
         try {
-            Path parent = configPath.getParent();
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            try (OutputStream out = Files.newOutputStream(configPath)) {
+            Path targetWrite = tmp != null ? tmp : configPath;
+            try (OutputStream out = Files.newOutputStream(targetWrite)) {
                 props.store(out, "Fireball Fight Utils configuration");
             }
+            if (tmp != null) {
+                try {
+                    Files.move(tmp, configPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException ignored) {
+                    Files.move(tmp, configPath, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            WRITE_COUNT.incrementAndGet();
         } catch (IOException ignored) {
+            if (tmp != null) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException deleteIgnored) {
+                }
+            }
         }
     }
 
     private static Path getConfigPath() {
+        Path override = configPathOverride;
+        if (override != null) {
+            return override;
+        }
+        Path cached = cachedFabricConfigPath;
+        if (cached != null) {
+            return cached;
+        }
         try {
-            return FabricLoader.getInstance().getConfigDir().resolve("fireballfightutils.properties");
+            Path resolved = FabricLoader.getInstance().getConfigDir().resolve("fireballfightutils.properties");
+            cachedFabricConfigPath = resolved;
+            return resolved;
         } catch (Throwable ignored) {
             String userHome = System.getProperty("user.home");
             if (userHome == null || userHome.trim().isEmpty()) {
                 return null;
             }
             return Paths.get(userHome, ".weave", "config", "fireballfightutils.properties");
+        }
+    }
+
+    static void setConfigPathOverrideForTest(Path path) {
+        synchronized (IO_LOCK) {
+            synchronized (SAVE_LOCK) {
+                savePending = false;
+                firstPendingNanos = 0L;
+                nextWriteNanos = 0L;
+                configPathOverride = path;
+                WRITE_COUNT.set(0L);
+            }
+        }
+    }
+
+    static void setDebounceForTest(long debounceMs, long maxDelayMs) {
+        debounceMillis = debounceMs;
+        maxDelayMillis = maxDelayMs;
+    }
+
+    static long getWriteCountForTest() {
+        return WRITE_COUNT.get();
+    }
+
+    static void resetSaveStateForTest() {
+        synchronized (IO_LOCK) {
+            synchronized (SAVE_LOCK) {
+                savePending = false;
+                firstPendingNanos = 0L;
+                nextWriteNanos = 0L;
+                configPathOverride = null;
+                debounceMillis = DEFAULT_DEBOUNCE_MILLIS;
+                maxDelayMillis = DEFAULT_MAX_DELAY_MILLIS;
+                WRITE_COUNT.set(0L);
+                SYNC_LISTENERS.clear();
+            }
         }
     }
 

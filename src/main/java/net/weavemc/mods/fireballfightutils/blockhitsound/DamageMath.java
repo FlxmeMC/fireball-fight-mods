@@ -98,19 +98,41 @@ public final class DamageMath {
             int maxEpf,
             float[] plausibleIncomingRawDamages
     ) {
+        return looksLikeBlockedHit(
+                observedHealthDrop,
+                armorValue,
+                resistanceAmplifier,
+                minEpf,
+                maxEpf,
+                plausibleIncomingRawDamages,
+                plausibleIncomingRawDamages == null ? 0 : plausibleIncomingRawDamages.length
+        );
+    }
+
+    public static boolean looksLikeBlockedHit(
+            float observedHealthDrop,
+            int armorValue,
+            int resistanceAmplifier,
+            int minEpf,
+            int maxEpf,
+            float[] plausibleIncomingRawDamages,
+            int count
+    ) {
         if (observedHealthDrop <= 0.05F
                 || plausibleIncomingRawDamages == null
-                || plausibleIncomingRawDamages.length == 0) {
+                || count <= 0) {
             return false;
         }
 
+        int limit = Math.min(count, plausibleIncomingRawDamages.length);
         int lowEpf = clamp(Math.min(minEpf, maxEpf), 0, 20);
         int highEpf = clamp(Math.max(minEpf, maxEpf), 0, 20);
 
         float bestBlockedError = Float.POSITIVE_INFINITY;
         float bestUnblockedError = Float.POSITIVE_INFINITY;
 
-        for (float incomingRaw : plausibleIncomingRawDamages) {
+        for (int i = 0; i < limit; i++) {
+            float incomingRaw = plausibleIncomingRawDamages[i];
             if (incomingRaw < MIN_INCOMING_DAMAGE) {
                 continue;
             }

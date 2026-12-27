@@ -1,6 +1,7 @@
 package net.weavemc.mods.fireballfightutils.mixin;
 
 import net.minecraft.world.WorldView;
+import net.weavemc.mods.fireballfightutils.endstone.EndstoneBootstrapGate;
 import net.weavemc.mods.fireballfightutils.endstone.EndstoneFeature;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -20,13 +21,19 @@ public abstract class ArgentumChunkBuildContextMixin {
             int originZ,
             CallbackInfo ci
     ) {
+        if (!EndstoneBootstrapGate.active) {
+            EndstoneFeature.clearCompileContextIfNeeded();
+            return;
+        }
         if (renderContext instanceof WorldView) {
             EndstoneFeature.beginArgentumSection((WorldView) renderContext, originX, originY, originZ);
+        } else {
+            EndstoneFeature.clearCompileContextIfNeeded();
         }
     }
 
     @Inject(method = "finishSection", at = @At("RETURN"), remap = false, require = 0)
     private void fireballfightutils$onFinishSection(@Coerce Object buffers, CallbackInfo ci) {
-        EndstoneFeature.clearCompileContext();
+        EndstoneFeature.clearCompileContextIfNeeded();
     }
 }

@@ -11,4 +11,12 @@
 - **SpawnProt Timer.** Shows opponent respawn and spawn protection timers after a kill.
 - **Match Timer.** Automatically times your matches from start to finish.
 
+## Commands
+
+- `/fbf` shows every setting, and `/fbf help` lists what you can change.
+- `/timer [start|stop|reset]` controls the match timer.
+- `/endstone [on|off|3|5|always]` controls End Stone Glass.
+
+On OneClient you can also use the settings menu and HUD editor.
+
 [Discord](https://discord.gg/b3SudtXPNz)
